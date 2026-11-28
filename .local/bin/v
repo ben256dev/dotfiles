@@ -439,7 +439,9 @@ vim.api.nvim_create_autocmd('VimEnter', {
     if current and current ~= '' then
       for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         if is_file(buf) == current then
-          vim.api.nvim_set_current_buf(buf)
+          -- :buffer, not nvim_set_current_buf: from VimEnter that leaves
+          -- the file half-loaded (no lines to its plugins until :e).
+          vim.cmd.buffer(buf)
           break
         end
       end
