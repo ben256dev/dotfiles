@@ -557,7 +557,7 @@ fuzzy_pick() {
 
 usage() {
   cat <<'EOF'
-usage: v [FILE | QUERY]...
+usage: v [FILE | DIR | QUERY]...
 
   v                 reopen the last session, on the file you left it on
                     (with none, pick as v . does)
@@ -566,6 +566,7 @@ usage: v [FILE | QUERY]...
                     (exact file names win, then files with the same extension)
   v A B ...         open several files or queries at once
   v .               fuzzy-pick one or more files (git files, or fd outside git)
+  v DIR             the same, from the files under DIR (v ../fasm/.)
   v . QUERY...      the same as v QUERY, but every word is a file or query,
                     numbers too (v . 42 looks for 42); v .. looks for a dot
   v N ARGS          open what ARGS opens at line N (v 12 main.c)
@@ -775,21 +776,29 @@ if [ "$#" -eq 0 ]; then
   need_file_list=true
 fi
 for arg in "$@"; do
-  [ -f "$arg" ] || need_file_list=true
+  [ -f "$arg" ] || [ -d "$arg" ] || need_file_list=true
 done
 
-files=""
-if [ "$need_file_list" = true ]; then
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    files="$(git ls-files --cached --others --exclude-standard)"
+# Every file under directory $1 (git's files in a repo, else fd's), as
+# paths from here: v DIR picks from these.
+list_files() {
+  local dir="$1" prefix=""
+  [ "$dir" = . ] || prefix="${dir%/}/"
+  if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$dir" ls-files --cached --others --exclude-standard -- . | sed "s|^|$prefix|"
   elif command -v fd >/dev/null 2>&1; then
-    files="$(fd --type f)"
+    (cd -- "$dir" && fd --type f) | sed "s|^|$prefix|"
   elif command -v fdfind >/dev/null 2>&1; then
-    files="$(fdfind --type f)"
+    (cd -- "$dir" && fdfind --type f) | sed "s|^|$prefix|"
   else
     printf 'v: requires fd (or fdfind) outside a git repo\n' >&2
     exit 1
   fi
+}
+
+files=""
+if [ "$need_file_list" = true ]; then
+  files="$(list_files .)" || exit 1
 fi
 
 selected_files=()
@@ -809,6 +818,27 @@ else
   for arg in "$@"; do
     if [ -f "$arg" ]; then
       selected_files+=("$arg")
+      continue
+    fi
+
+    # A directory: pick from the files under it.
+    if [ -d "$arg" ]; then
+      dir="$arg"
+      while [ "$dir" != . ] && [[ "$dir" == */. || "$dir" == */ ]]; do
+        dir="${dir%.}"; dir="${dir%/}"
+      done
+      [ -n "$dir" ] || dir=/
+      dir_files="$(list_files "$dir")" || exit 1
+      rc=0
+      selection="$(printf '%s\n' "$dir_files" | fzf "${fzf_opts[@]}" --select-1 --exit-0)" || rc=$?
+      if [ "$rc" -eq 1 ] || { [ "$rc" -eq 0 ] && [ -z "$selection" ]; }; then
+        printf 'v: no files in: %s\n' "$arg" >&2
+        exit 1
+      elif [ "$rc" -ne 0 ]; then
+        exit 0 # fzf was cancelled
+      fi
+      mapfile -t picked <<< "$selection"
+      selected_files+=("${picked[@]}")
       continue
     fi
 
