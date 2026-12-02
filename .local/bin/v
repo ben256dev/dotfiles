@@ -294,6 +294,31 @@ remember_session() {
   rm -f -- "$last_current_path"
 }
 
+# Remember and open FILES. With - (with_last), the last session's files
+# open too, before them, and Neovim starts on the first of FILES.
+open_session() {
+  local files=("$@") f full new seen
+  if [ "$with_last" = true ] && [ -f "$last_file_path" ]; then
+    local previous=() combined=()
+    mapfile -t previous < <(awk 'NF' "$last_file_path")
+    for f in "${previous[@]}"; do
+      if [ ! -e "$f" ]; then
+        printf 'v: missing file skipped: %s\n' "$f" >&2
+        continue
+      fi
+      seen=false
+      for new in "${files[@]}"; do
+        [ "$(abs_path "$new")" != "$f" ] || { seen=true; break; }
+      done
+      [ "$seen" = true ] || combined+=("$f")
+    done
+    resume_current="$(abs_path "${files[0]}")"
+    files=("${combined[@]}" "${files[@]}")
+  fi
+  remember_session "${files[@]}"
+  open_files "${files[@]}"
+}
+
 # Like .env files to refuse_env_files, so a session never holds one.
 is_env_file() {
   case "$(basename -- "$1")" in
@@ -530,8 +555,7 @@ create_file() {
     touch -- "$file"
   fi
 
-  remember_session "$file"
-  open_files "$file"
+  open_session "$file"
 }
 
 # Fuzzy-pick from $files, preferring exact basename matches, then files with
@@ -570,7 +594,7 @@ usage: v [FILE | DIR | QUERY]...
   v . QUERY...      the same as v QUERY, but every word is a file or query,
                     numbers too (v . 42 looks for 42); v .. looks for a dot
   v N ARGS          open what ARGS opens at line N (v 12 main.c)
-  v -               reopen the last session (only that, never a pick)
+  v - ARGS          appends ARGS to contents that would be oppened by v
   v ~ [QUERY]       pick from files you opened before
   v -c [FILE]       create FILE (or the last unmatched QUERY) and open it
   v !               in tmux, select lines of the terminal (y pins them) and
@@ -581,10 +605,18 @@ usage: v [FILE | DIR | QUERY]...
   v + | v diffs     print the cached diffs of your edits (add "html" for HTML)
   v -h | v --help   show this help
 
-!, ~, - and N go together in any order, run together or not: v !~ (pin,
-then pick from history), v 12!~ or v ~!-12 (the same, at line 12), v !42
-(pin above the last session, at line 42). Not two of -, ~ and .: they
-open different things.
+Any combination of { ! ~ . - N } may be combined with or without spacing.
+However, ~ and . are exclusive, . is always its own word (or right after
+!), and -N is line N, so - with a line number is N- (or - N). Every one:
+
+  1:  v !        v ~        v .        v N        v -*
+  2:  v !~       v !.       v !N       v !-*      v ~N
+      v ~-       v N .      v - .      v N-*
+  3:  v !~N      v !~-      v !N .     v !- .     v !N-*
+      v ~N-      v N- .
+  4:  v !~N-     v !N- .
+
+  * with nothing after it, deprecated: give the files to add (v - ARGS)
 
 After nvim exits, v prints a diff of what you changed. The newest 200 diffs
 are kept in ~/.local/state/v/diffs. So v won't open .env files (.env,
@@ -597,17 +629,11 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   exit 0
 fi
 
-# The first arguments say how to open: ! pins terminal lines (also -v,
-# --visual), ~ picks from history, - reopens the last session, . picks
-# from all the files, and N (or -N) goes to line N. With none of them, v
-# reopens the last session. !, ~, - and N go in any order, alone or run
-# together: v !~, v !42, v ~!-12, v ! ~. -, ~ and . all say what to open,
-# so only one of them.
 pin=false
-source="" # last (-), history (~) or pick (.)
+source="" # history (~) or pick (.); last is plain v
+with_last=false # -: open the last session's files too
 source_name() {
   case "$1" in
-    last) printf -- '- (the last session)' ;;
     history) printf -- '~ (history)' ;;
     pick) printf -- '. (all files)' ;;
   esac
@@ -658,7 +684,7 @@ while [ "$#" -gt 0 ]; do
     case "${rest:0:1}" in
       '!') pin=true ;;
       '~') set_source history ;;
-      '-') set_source last ;;
+      '-') with_last=true ;;
     esac
     rest="${rest:1}"
   done
@@ -671,8 +697,8 @@ if [ -n "$resume_line" ]; then
     exit 1
   fi
 fi
-if [ "$source" = last ] && [ "$#" -gt 0 ]; then
-  printf 'v: - reopens the last session, so it takes no files (got: %s)\n' "$*" >&2
+if [ "$with_last" = true ] && [ -z "$source" ] && [ "$#" -eq 0 ]; then
+  printf 'v: v - alone is deprecated. use v or v - <NEW_FILES> to append a query\n' >&2
   exit 1
 fi
 
@@ -764,8 +790,7 @@ if [ "$source" = history ]; then
     done < "$history_file_path" | fzf --query="$history_query" --select-1 --exit-0
   )" || exit 0
   [ -n "$f" ] || exit 0
-  remember_session "$f"
-  open_files "$f"
+  open_session "$f"
   exit 0
 fi
 
@@ -860,5 +885,4 @@ fi
 for f in "${fuzzy_selected_files[@]}"; do
   print_fuzzy_resolution_if_new "$f"
 done
-remember_session "${selected_files[@]}"
-open_files "${selected_files[@]}"
+open_session "${selected_files[@]}"
