@@ -95,8 +95,26 @@ path_prepend "$HOME/.cargo/bin"
 # annoying ass firefox warnings
 alias firefox='G_MESSAGES_DEBUG=crit firefox 2>/dev/null'
 
-# Pick lines from the terminal and open only them (v ! without a file)
-alias vc='v --pinned'
+# vc: fc for lines picked from the terminal. Pick them (v --pinned), edit
+# them, and :wq runs them in this shell; :q or :cq runs nothing.
+# __vc_edit FILE: true if they were written to FILE, to be run.
+__vc_edit() {
+    V_PIN_OUT=$1 command v --pinned && [ -s "$1" ]
+}
+vc() {
+    if [ "$#" -ne 0 ]; then
+        printf 'usage: vc\n' >&2
+        return 2
+    fi
+    local out cmds=
+    out=$(mktemp) || return
+    __vc_edit "$out" && cmds=$(<"$out")
+    rm -f -- "$out"
+    [ -n "$cmds" ] || return 0
+    printf '%s\n' "$cmds"
+    history -s -- "$cmds"
+    eval "$cmds"
+}
 
 path_prepend "$HOME/flutter/bin"
 
@@ -156,7 +174,23 @@ if [[ $- == *i* ]]; then
             # PS1's \[ \] markers (\001 \002 once expanded).
             prompt=${prompt//$'\001'/}
             printf '%s%s' "${prompt//$'\002'/}" "$line"
-            (export V_NEWLINE=1; eval "$line")
+            if [[ $line =~ ^[[:space:]]*vc[[:space:]]*$ ]]; then
+                # vc: what :wq saved goes on the command line, and the rest
+                # of Enter (accept-line) runs it, as if typed.
+                # (read, not $(<"$out"): after that, bash 5.2 runs a
+                # line of several commands wrong: cd / as / alone.)
+                local out cmds
+                out=$(mktemp) || return 0
+                if V_NEWLINE=1 __vc_edit "$out"; then
+                    IFS= read -rd '' cmds < "$out"
+                    READLINE_LINE=${cmds%$'\n'} READLINE_POINT=${#READLINE_LINE}
+                    rm -f -- "$out"
+                    return 0
+                fi
+                rm -f -- "$out"
+            else
+                (export V_NEWLINE=1; eval "$line")
+            fi
             bind '"\C-x\C-^": redraw-current-line'
             return 0
         fi

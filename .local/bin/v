@@ -195,10 +195,21 @@ vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
 vim.bo[buf].undolevels = vim.go.undolevels
 vim.bo[buf].modified = false
 pcall(vim.api.nvim_buf_set_name, buf, 'pinned')
--- A scratch buffer can't be written (E382): make writing it do nothing, so
--- :w, :wq and ZZ work, and keep it unmodified, so :q never asks to save.
+-- A scratch buffer can't be written (E382), so writing it saves the lines
+-- to $V_PIN_OUT (vc runs them, as fc would) or, without one, does nothing.
+-- It never counts as modified, so :q doesn't ask to save.
 vim.bo[buf].buftype = 'acwrite'
-vim.api.nvim_create_autocmd({ 'BufWriteCmd', 'BufModifiedSet', 'QuitPre' }, {
+vim.api.nvim_create_autocmd('BufWriteCmd', {
+  buffer = buf,
+  callback = function()
+    local out = vim.env.V_PIN_OUT
+    if out and out ~= '' then
+      vim.fn.writefile(vim.api.nvim_buf_get_lines(buf, 0, -1, false), out)
+    end
+    vim.bo[buf].modified = false
+  end,
+})
+vim.api.nvim_create_autocmd({ 'BufModifiedSet', 'QuitPre' }, {
   buffer = buf,
   callback = function() vim.bo[buf].modified = false end,
 })
@@ -613,7 +624,8 @@ usage: v [FILE | DIR | QUERY]...
                     editable (v -v is v !)
   v ! ARGS          the same, but above what ARGS opens (v ! QUERY,
                     v !42, v ! ., v ! ~, ...)
-  v -p | --pinned   select lines as v ! does, and open only them (vc)
+  v -p | --pinned   select lines as v ! does, and open only them; writing
+                    them saves them to $V_PIN_OUT, if set (vc runs them)
   v + | v diffs     print the cached diffs of your edits (add "html" for HTML)
   v -h | v --help   show this help
 
@@ -743,9 +755,11 @@ if [ "$pin" = true ]; then
 fi
 
 # v --pinned: just the lines, in a window of their own.
+# Exits as nvim does, so :cq tells vc not to run them.
 if [ "$pin_only" = true ]; then
-  V_PIN_DIR="$pin_dir" V_PIN_ONLY=1 nvim -c "luafile $pin_dir/pin.lua" || true
-  exit 0
+  rc=0
+  V_PIN_DIR="$pin_dir" V_PIN_ONLY=1 nvim -c "luafile $pin_dir/pin.lua" || rc=$?
+  exit "$rc"
 fi
 
 # (After v ., -c and + are queries like any other.)
