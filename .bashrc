@@ -101,6 +101,9 @@ alias firefox='G_MESSAGES_DEBUG=crit firefox 2>/dev/null'
 __vc_edit() {
     V_PIN_OUT=$1 command v --pinned && [ -s "$1" ]
 }
+# (Shells from before vc was a function have it as an alias, which would
+# turn this definition into a syntax error when .bashrc is sourced again.)
+unalias vc 2>/dev/null
 vc() {
     if [ "$#" -ne 0 ]; then
         printf 'usage: vc\n' >&2
