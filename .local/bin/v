@@ -195,6 +195,13 @@ vim.api.nvim_buf_set_lines(buf, 0, -1, false, text)
 vim.bo[buf].undolevels = vim.go.undolevels
 vim.bo[buf].modified = false
 pcall(vim.api.nvim_buf_set_name, buf, 'pinned')
+-- A scratch buffer can't be written (E382): make writing it do nothing, so
+-- :w, :wq and ZZ work, and keep it unmodified, so :q never asks to save.
+vim.bo[buf].buftype = 'acwrite'
+vim.api.nvim_create_autocmd({ 'BufWriteCmd', 'BufModifiedSet', 'QuitPre' }, {
+  buffer = buf,
+  callback = function() vim.bo[buf].modified = false end,
+})
 
 -- One highlight group per style; set again after a colour scheme change,
 -- which clears them.
