@@ -94,6 +94,10 @@ path_prepend "$HOME/.cargo/bin"
 
 # annoying ass firefox warnings
 alias firefox='G_MESSAGES_DEBUG=crit firefox 2>/dev/null'
+
+# v ! on its own: pin lines from the terminal above a new buffer
+alias vc='v !'
+
 path_prepend "$HOME/flutter/bin"
 
 # fnm (Node version manager)
