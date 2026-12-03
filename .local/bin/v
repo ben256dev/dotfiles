@@ -90,11 +90,14 @@ local lines = vim.fn.readfile(vim.env.V_PIN_DIR .. '/lines')
 local height = math.max(1, math.min(#lines, math.floor(vim.o.lines / 2)))
 local buf = vim.api.nvim_create_buf(false, true)
 vim.bo[buf].bufhidden = 'wipe'
--- In a split above the file.
-vim.cmd('topleft ' .. height .. 'split')
+local alone = vim.env.V_PIN_ONLY == '1'
+-- In a split above the file, or (v --pinned) the only window.
+if not alone then
+  vim.cmd('topleft ' .. height .. 'split')
+end
 local win = vim.api.nvim_get_current_win()
 vim.api.nvim_win_set_buf(win, buf)
-for option, value in pairs({ number = false, relativenumber = false, signcolumn = 'no', winfixheight = true }) do
+for option, value in pairs({ number = false, relativenumber = false, signcolumn = 'no', winfixheight = not alone }) do
   vim.wo[win][option] = value
 end
 
@@ -212,6 +215,7 @@ end
 define()
 vim.wo[win].winhighlight = 'Normal:VPinnedNormal'
 vim.api.nvim_create_autocmd('ColorScheme', { callback = define })
+if alone then return end
 -- Quitting the last file window would leave just the pinned lines open;
 -- close them first so :q and :wq still quit.
 vim.api.nvim_create_autocmd('QuitPre', {
@@ -602,6 +606,7 @@ usage: v [FILE | DIR | QUERY]...
                     editable (v -v is v !)
   v ! ARGS          the same, but above what ARGS opens (v ! QUERY,
                     v !42, v ! ., v ! ~, ...)
+  v -p | --pinned   select lines as v ! does, and open only them (vc)
   v + | v diffs     print the cached diffs of your edits (add "html" for HTML)
   v -h | v --help   show this help
 
@@ -630,6 +635,7 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
 fi
 
 pin=false
+pin_only=false # --pinned: the pinned lines and no file
 source="" # history (~) or pick (.); last is plain v
 with_last=false # -: open the last session's files too
 source_name() {
@@ -656,6 +662,12 @@ while [ "$#" -gt 0 ]; do
   arg="$1"
   case "$arg" in
     -v | --visual) pin=true; shift; continue ;;
+    -p | --pinned)
+      if [ "$#" -ne 1 ]; then
+        printf 'usage: v --pinned (it opens nothing else)\n' >&2
+        exit 1
+      fi
+      pin=true; pin_only=true; shift; continue ;;
     # . : the rest are files and queries, numbers too (v . 42 looks for 42).
     # v .. is v . . (look for a dot).
     .) set_source pick; shift; break ;;
@@ -721,6 +733,12 @@ if [ "$pin" = true ]; then
   select_pinned_lines || pinned=$?
   [ -z "${V_NEWLINE:-}" ] || printf '\n'
   [ "$pinned" = 0 ] || exit 0
+fi
+
+# v --pinned: just the lines, in a window of their own.
+if [ "$pin_only" = true ]; then
+  V_PIN_DIR="$pin_dir" V_PIN_ONLY=1 nvim -c "luafile $pin_dir/pin.lua" || true
+  exit 0
 fi
 
 # (After v ., -c and + are queries like any other.)

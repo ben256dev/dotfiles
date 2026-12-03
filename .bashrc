@@ -95,8 +95,8 @@ path_prepend "$HOME/.cargo/bin"
 # annoying ass firefox warnings
 alias firefox='G_MESSAGES_DEBUG=crit firefox 2>/dev/null'
 
-# v ! on its own: pin lines from the terminal above a new buffer
-alias vc='v !'
+# Pick lines from the terminal and open only them (v ! without a file)
+alias vc='v --pinned'
 
 path_prepend "$HOME/flutter/bin"
 
@@ -135,7 +135,8 @@ nvim() {
 # three back. So Enter, on v's lines, first turns history expansion off
 # (set +H), and the next prompt turns it back on. The line stays as typed.
 #
-# v ! lines (a ! among v's first words: v !-, v ~!, v -12 !; or v -v), in
+# v ! lines (a ! among v's first words: v !-, v ~!, v -12 !; or v -v,
+# v --pinned, vc), in
 # tmux, Enter runs itself, without readline's newline:
 # copy mode opens with the screen as it was, and v puts the newline in
 # after the lines are picked (V_NEWLINE). Enter is a macro, this function
@@ -144,9 +145,10 @@ nvim() {
 if [[ $- == *i* ]]; then
     __v_enter() {
         bind '"\C-x\C-^": accept-line'
-        [[ $READLINE_LINE =~ ^[[:space:]]*v[[:space:]] ]] || return 0
+        [[ $READLINE_LINE =~ ^[[:space:]]*(v[[:space:]]|vc([[:space:]]|$)) ]] || return 0
         if [ -n "${TMUX:-}" ] &&
-            [[ $READLINE_LINE =~ ^[[:space:]]*v([[:space:]]+[-~0-9]+)*[[:space:]]+([-~0-9]*!|-v([[:space:]]|$)|--visual([[:space:]]|$)) ]]; then
+            [[ $READLINE_LINE =~ ^[[:space:]]*vc[[:space:]]*$ ||
+               $READLINE_LINE =~ ^[[:space:]]*v([[:space:]]+[-~0-9]+)*[[:space:]]+([-~0-9]*!|-v([[:space:]]|$)|--visual([[:space:]]|$)|-p([[:space:]]|$)|--pinned([[:space:]]|$)) ]]; then
             local line=$READLINE_LINE prompt=${PS1@P}
             history -s -- "$line"
             READLINE_LINE='' READLINE_POINT=0
