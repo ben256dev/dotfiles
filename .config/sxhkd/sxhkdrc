@@ -95,6 +95,15 @@ XF86AudioMute
 XF86AudioMicMute
     wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
 
+# The same, for keyboards without media keys: super + F10 mutes,
+# F11 lowers, F12 raises.
+super + F10
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+super + F11
+    wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+super + F12
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+
 # Print Screen: drag over an area to capture, like Lightshot, then annotate,
 # copy (Ctrl+C) or save (Ctrl+S). Escape cancels.
 Print
