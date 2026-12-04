@@ -334,6 +334,17 @@ require('lazy').setup({
     end,
   },
 
+  -- HLSL syntax highlighting and indent. Its ftdetect misses .hlsli headers.
+  {
+    'beyondmarc/hlsl.vim',
+    lazy = false,
+    config = function()
+      vim.filetype.add({
+        extension = { hlsl = 'hlsl', hlsli = 'hlsl', fx = 'hlsl', fxh = 'hlsl' },
+      })
+    end,
+  },
+
   -- Misc plugins
   { 'junegunn/vim-easy-align' },
   { 'tpope/vim-fugitive' },
