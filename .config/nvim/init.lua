@@ -155,10 +155,10 @@ require('lazy').setup({
       -- Every server gets nvim-cmp's completion capabilities.
       vim.lsp.config('*', { capabilities = require('cmp_nvim_lsp').default_capabilities() })
 
-      -- c3-lsp crashes on a file with no project root (a loose .c3 file), so
+      -- c3lsp crashes on a file with no project root (a loose .c3 file), so
       -- only start it inside a C3 project or git repo.
       vim.lsp.config('c3', {
-        cmd = { 'c3-lsp' },
+        cmd = { 'c3lsp' },
         filetypes = { 'c3' },
         root_dir = function(bufnr, on_dir)
           local root = vim.fs.root(bufnr, { 'project.json', 'manifest.json', '.git' })
@@ -191,7 +191,7 @@ require('lazy').setup({
         pyright = 'pyright-langserver',
         gopls = 'gopls',
         ts_ls = 'typescript-language-server',
-        c3 = 'c3-lsp',
+        c3 = 'c3lsp',
       }
       for server, executable in pairs(servers) do
         if vim.fn.executable(executable) == 1 then
@@ -472,6 +472,16 @@ vim.keymap.set('x', '<leader>y', '"+y', { desc = 'Copy the selection to the clip
 -- Autocommands (grouped so re-sourcing this file doesn't duplicate them).
 -- Go and GDScript tab settings come from Neovim's own ftplugins.
 local augroup = vim.api.nvim_create_augroup('user_config', { clear = true })
+
+-- The C3 plugin ships no indent file, so Enter after a { didn't indent.
+-- C3's braces are C's, so Vim's C indenter does the job.
+vim.api.nvim_create_autocmd('FileType', {
+  group = augroup,
+  pattern = { 'c3' },
+  callback = function()
+    vim.opt_local.cindent = true
+  end,
+})
 
 vim.api.nvim_create_autocmd('FileType', {
   group = augroup,
