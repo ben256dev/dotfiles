@@ -10,6 +10,7 @@ Select text with `V` first.
 - `:w !bash` — run the selected lines as an external Bash command
 - `:!sort` — sort selected lines alphabetically
 - `Space x` — toggle check off of markdown `- [ ]` item
+- `gq` — wrap selected text. useful when writing commits
 
 ## Normal mode
 
@@ -71,3 +72,4 @@ I rarely use these
 - `ga` — EasyAlign plugin
     - `Space` — Align whitespace after 1st column
     - `2 + Space` — Align whitespace after 2nd column
+    - `<C-x>:` — Align on colon

@@ -95,23 +95,44 @@ path_prepend "$HOME/.cargo/bin"
 # annoying ass firefox warnings
 alias firefox='G_MESSAGES_DEBUG=crit firefox 2>/dev/null'
 
-# vc: fc for lines picked from the terminal. Pick them (v --pinned), edit
-# them, and :wq runs them in this shell; :q or :cq runs nothing.
-# __vc_edit FILE: true if they were written to FILE, to be run.
+# vc: fc in nvim. vc edits the last command; vc ! edits what you pick from
+# the terminal with tmux's copy mode (v --pinned). Either way :wq runs what
+# you saved in this shell, and :q (without :w) or :cq runs nothing.
+# __vc_edit FILE [!]: true if there is something to run, written to FILE.
 __vc_edit() {
-    V_PIN_OUT=$1 command v --pinned && [ -s "$1" ]
+    if [ "${2:-}" = '!' ]; then
+        V_PIN_OUT=$1 command v --pinned && [ -s "$1" ]
+        return
+    fi
+    # The last command that isn't vc itself. fc -ln puts a tab and a space
+    # before it.
+    local n cmd
+    for ((n = 1; ; n++)); do
+        cmd=$(fc -ln "-$n" "-$n" 2>/dev/null) || return 1
+        cmd=${cmd#$'\t'} cmd=${cmd# }
+        [[ $cmd =~ ^[[:space:]]*vc([[:space:]]|$) ]] || break
+    done
+    printf '%s\n' "$cmd" > "$1"
+    # Dated 1970 until :w writes it.
+    touch -d @0 -- "$1"
+    [ -z "${V_NEWLINE:-}" ] || printf '\n'
+    command nvim -c 'set filetype=bash' -- "$1" || return
+    [ "$(stat -c %Y -- "$1")" != 0 ] && [ -s "$1" ]
 }
 # (Shells from before vc was a function have it as an alias, which would
 # turn this definition into a syntax error when .bashrc is sourced again.)
 unalias vc 2>/dev/null
 vc() {
-    if [ "$#" -ne 0 ]; then
-        printf 'usage: vc\n' >&2
+    if [ "$#" -gt 1 ] || { [ "$#" = 1 ] && [ "$1" != '!' ]; }; then
+        printf 'usage: vc [!]\n' >&2
         return 2
     fi
     local out cmds=
     out=$(mktemp) || return
-    __vc_edit "$out" && cmds=$(<"$out")
+    if __vc_edit "$out" "$@"; then
+        IFS= read -rd '' cmds < "$out"
+        cmds=${cmds%$'\n'}
+    fi
     rm -f -- "$out"
     [ -n "$cmds" ] || return 0
     printf '%s\n' "$cmds"
@@ -157,7 +178,7 @@ nvim() {
 # (set +H), and the next prompt turns it back on. The line stays as typed.
 #
 # v ! lines (a ! among v's first words: v !-, v ~!, v -12 !; or v -v,
-# v --pinned, vc), in
+# v --pinned; vc, vc !), in
 # tmux, Enter runs itself, without readline's newline:
 # copy mode opens with the screen as it was, and v puts the newline in
 # after the lines are picked (V_NEWLINE). Enter is a macro, this function
@@ -167,8 +188,14 @@ if [[ $- == *i* ]]; then
     __v_enter() {
         bind '"\C-x\C-^": accept-line'
         [[ $READLINE_LINE =~ ^[[:space:]]*(v[[:space:]]|vc([[:space:]]|$)) ]] || return 0
+        # Drop the matched source text before Bash parses its shell syntax.
+        local grep_row=$'^[ \t]*v[ \t]+([^:\n]+):([0-9]+):[^\n]*$'
+        if [[ $READLINE_LINE =~ $grep_row && -f ${BASH_REMATCH[1]} ]]; then
+            printf -v READLINE_LINE 'v %s . %q' "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+            READLINE_POINT=${#READLINE_LINE}
+        fi
         if [ -n "${TMUX:-}" ] &&
-            [[ $READLINE_LINE =~ ^[[:space:]]*vc[[:space:]]*$ ||
+            [[ $READLINE_LINE =~ ^[[:space:]]*vc([[:space:]]+!)?[[:space:]]*$ ||
                $READLINE_LINE =~ ^[[:space:]]*v([[:space:]]+[-~0-9]+)*[[:space:]]+([-~0-9]*!|-v([[:space:]]|$)|--visual([[:space:]]|$)|-p([[:space:]]|$)|--pinned([[:space:]]|$)) ]]; then
             local line=$READLINE_LINE prompt=${PS1@P}
             history -s -- "$line"
@@ -177,14 +204,14 @@ if [[ $- == *i* ]]; then
             # PS1's \[ \] markers (\001 \002 once expanded).
             prompt=${prompt//$'\001'/}
             printf '%s%s' "${prompt//$'\002'/}" "$line"
-            if [[ $line =~ ^[[:space:]]*vc[[:space:]]*$ ]]; then
+            if [[ $line =~ ^[[:space:]]*vc([[:space:]]+(!))?[[:space:]]*$ ]]; then
                 # vc: what :wq saved goes on the command line, and the rest
                 # of Enter (accept-line) runs it, as if typed.
                 # (read, not $(<"$out"): after that, bash 5.2 runs a
                 # line of several commands wrong: cd / as / alone.)
                 local out cmds
                 out=$(mktemp) || return 0
-                if V_NEWLINE=1 __vc_edit "$out"; then
+                if V_NEWLINE=1 __vc_edit "$out" ${BASH_REMATCH[2]}; then
                     IFS= read -rd '' cmds < "$out"
                     READLINE_LINE=${cmds%$'\n'} READLINE_POINT=${#READLINE_LINE}
                     rm -f -- "$out"
@@ -209,3 +236,5 @@ if [[ $- == *i* ]]; then
     bind '"\C-x\C-^": accept-line'
     bind '"\C-m": "\C-x\C-]\C-x\C-^"'
 fi
+
+export EDITOR=v VISUAL=v

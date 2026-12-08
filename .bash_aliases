@@ -14,7 +14,10 @@ alias bb="ssh benjamin@ssh.shthub.org"
 export ONYX="benjaminblodgett311@onyx.boisestate.edu"
 alias onyx="ssh $ONYX"
 alias godot="$HOME/.local/bin/godot4 >/dev/null 2>&1"
-alias cdr="codex resume --last --yolo --no-daemon"
+alias cdr="codex resume --last"
+alias gf="gf2"
+bh="git@github.com:ben256dev"
+
 
 # Clipboard: `cmd | copy`, `paste`. Wayland or X11, whichever is running
 # (functions, so the choice is made when they run, not when the shell starts).

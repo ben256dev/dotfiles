@@ -24,16 +24,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# v ! (or -v): select lines from the terminal with tmux's copy mode, to pin
-# them in a split above the file. The lines are captured from the pane with their
-# colours (capture-pane -e); the selection only says which whole lines.
+# v ! (or -v): select from the terminal with tmux's copy mode, to pin it in
+# a split above the file. The rows are captured from the pane with their
+# colours (capture-pane -e), then cut to the selection as tmux copies it:
+# whole lines (V), from one cell to another (v), or a block (C-v).
 #
 # tmux only reports the selection while copy mode is open, so this watches
 # it until copy mode ends. y (or Enter) saves a copy buffer and pins the
 # lines; leaving any other way (Escape, q) saves none and cancels.
 select_pinned_lines() {
   local pane="${TMUX_PANE:-}" buffer_before state last="" in_mode
-  local present start end history
+  local present start end history start_x end_x mode rectangle x1 x2
 
   if [ -z "${TMUX:-}" ] || [ -z "$pane" ]; then
     printf 'v: -v selects lines with tmux copy mode, so it needs tmux\n' >&2
@@ -45,7 +46,7 @@ select_pinned_lines() {
 
   while :; do
     state="$(tmux display -p -t "$pane" \
-      '#{pane_in_mode} #{selection_present} #{selection_start_y} #{selection_end_y} #{history_size}')"
+      '#{pane_in_mode} #{selection_present} #{selection_start_y} #{selection_end_y} #{history_size} #{selection_start_x} #{selection_end_x} #{selection_mode} #{rectangle_toggle}')"
     read -r in_mode present _ <<< "$state"
     [ "$in_mode" = 1 ] || break
     [ "$present" = 1 ] && last="$state"
@@ -55,18 +56,33 @@ select_pinned_lines() {
   [ -n "$last" ] || return 1
   [ "$(tmux list-buffers -F '#{buffer_name}' 2>/dev/null | head -n 1)" != "$buffer_before" ] || return 1
 
-  read -r _ _ start end history <<< "$last"
-  if [ "$start" -gt "$end" ]; then
-    local swap="$start"
-    start="$end"
-    end="$swap"
+  # The start is where the selection began and the end is the cursor, in
+  # either order; both cells are in it.
+  read -r _ _ start end history start_x end_x mode rectangle <<< "$last"
+  if [ "$start" -gt "$end" ] || { [ "$start" = "$end" ] && [ "$start_x" -gt "$end_x" ]; }; then
+    local swap="$start" swap_x="$start_x"
+    start="$end" start_x="$end_x"
+    end="$swap" end_x="$swap_x"
+  fi
+  # selection: line (whole lines), char (from x1 on the first row to x2 on
+  # the last) or block (x1 to x2 on every row).
+  x1="$start_x" x2="$end_x"
+  if [ "$rectangle" = 1 ]; then
+    mode=block
+    [ "$x1" -le "$x2" ] || { x1="$end_x"; x2="$start_x"; }
+  elif [ "$mode" != line ]; then
+    mode=char
   fi
 
   pin_dir="$(mktemp -d)"
+  printf '%s %s %s\n' "$mode" "$x1" "$x2" > "$pin_dir/selection"
   # capture-pane counts the visible screen from 0 and the scrollback above
-  # it in negatives. -J joins wrapped lines.
-  tmux capture-pane -p -e -J -t "$pane" -S "$((start - history))" -E "$((end - history))" \
-    > "$pin_dir/lines"
+  # it in negatives. -N keeps each row whole (cells line up with x), one row
+  # a line; plain, rows and joined (-J), they say which rows wrap.
+  local range=(-t "$pane" -S "$((start - history))" -E "$((end - history))")
+  tmux capture-pane -p -e -N "${range[@]}" > "$pin_dir/lines"
+  tmux capture-pane -p -N "${range[@]}" > "$pin_dir/rows"
+  tmux capture-pane -p -N -J "${range[@]}" > "$pin_dir/joined"
 
   # Neovim would draw the 16 basic ANSI colours (and plain text) in the
   # colour scheme's palette; give the pinned lines Ghostty's instead, so
@@ -187,6 +203,99 @@ for row, raw in ipairs(lines) do
     pos = e + 1
   end
   text[row] = table.concat(parts)
+end
+
+-- Cut the rows to the selection (v saved it in selection: line, char or
+-- block, and the cells x1 and x2), and join rows that wrap, as tmux copies.
+local function read(name)
+  local f = io.open(vim.env.V_PIN_DIR .. '/' .. name, 'rb')
+  if not f then return nil end
+  local content = f:read('a')
+  f:close()
+  return content
+end
+local mode, x1, x2 = (read('selection') or ''):match('^(%a+) (%d+) (%d+)')
+x1, x2 = tonumber(x1), tonumber(x2)
+mode = x1 and mode or 'line'
+
+-- A row wraps into the next if -J left out the newline between them.
+local wraps = {}
+local rows, joined = read('rows'), read('joined')
+if rows and joined then
+  local pos = 1
+  for row in rows:gmatch('([^\n]*)\n') do
+    if joined:sub(pos, pos + #row - 1) ~= row then break end
+    pos = pos + #row
+    local wrapped = joined:sub(pos, pos) ~= '\n'
+    table.insert(wraps, wrapped)
+    if not wrapped then pos = pos + 1 end
+  end
+end
+
+-- The bytes [from, to) of s that cells c1 to c2 (from 0, both in) cover: a
+-- wide character counts if any of its cells does, and combining characters
+-- go with the one before.
+local function cells(s, c1, c2)
+  local from, to, cell, pos = nil, nil, 0, 1
+  while pos <= #s do
+    local stop = pos + #s:match('^[%z\1-\127\194-\244][\128-\191]*', pos)
+    while stop <= #s do
+      local next_char = s:match('^[%z\1-\127\194-\244][\128-\191]*', stop)
+      if vim.api.nvim_strwidth(next_char) ~= 0 then break end
+      stop = stop + #next_char
+    end
+    local width = math.max(1, vim.api.nvim_strwidth(s:sub(pos, stop - 1)))
+    if cell + width - 1 >= c1 and cell <= c2 then
+      from = from or pos - 1
+      to = stop - 1
+    end
+    cell = cell + width
+    pos = stop
+  end
+  return from or #s, to or #s
+end
+
+local cut_text, cut_spans, line = {}, {}, nil
+local spans_by_row = {}
+for _, span in ipairs(spans) do
+  spans_by_row[span[1] + 1] = spans_by_row[span[1] + 1] or {}
+  table.insert(spans_by_row[span[1] + 1], span)
+end
+for row = 1, #text do
+  local s, from, to = text[row], 0, #text[row]
+  if mode == 'block' then
+    from, to = cells(s, x1, x2)
+  elseif mode == 'char' then
+    from, to = cells(s, row == 1 and x1 or 0, row == #text and x2 or math.huge)
+  end
+  if not line then
+    line = ''
+    table.insert(cut_text, line)
+  end
+  local index, offset = #cut_text, #line
+  line = line .. s:sub(from + 1, to)
+  for _, span in ipairs(spans_by_row[row] or {}) do
+    local a, b = math.max(span[2], from), math.min(span[3], to)
+    if a < b then
+      table.insert(cut_spans, { index - 1, offset + a - from, offset + b - from, span[4] })
+    end
+  end
+  cut_text[index] = line
+  if mode == 'block' or not wraps[row] then
+    line = nil
+  end
+end
+-- Without the spaces at the ends of lines.
+for index, s in ipairs(cut_text) do
+  cut_text[index] = s:gsub('%s+$', '')
+end
+for _, span in ipairs(cut_spans) do
+  span[3] = math.min(span[3], #cut_text[span[1] + 1])
+end
+text = cut_text
+spans = vim.tbl_filter(function(span) return span[2] < span[3] end, cut_spans)
+if not alone then
+  vim.api.nvim_win_set_height(win, math.max(1, math.min(#text, math.floor(vim.o.lines / 2))))
 end
 
 -- Without undo while the lines go in, so u can't empty the buffer.
@@ -616,11 +725,13 @@ usage: v [FILE | DIR | QUERY]...
   v . QUERY...      the same as v QUERY, but every word is a file or query,
                     numbers too (v . 42 looks for 42); v .. looks for a dot
   v N ARGS          open what ARGS opens at line N (v 12 main.c)
-  v - ARGS          appends ARGS to contents that would be oppened by v
+  v FILE:N          open FILE at line N (also accepts a grep row)
+  v - ARGS          append ARGS to what v would open
   v ~ [QUERY]       pick from files you opened before
   v -c [FILE]       create FILE (or the last unmatched QUERY) and open it
-  v !               in tmux, select lines of the terminal (y pins them) and
-                    reopen the last session below them, in colour and
+  v !               in tmux, select from the terminal (V lines, v from one
+                    character to another, C-v a block; y pins it) and
+                    reopen the last session below it, in colour and
                     editable (v -v is v !)
   v ! ARGS          the same, but above what ARGS opens (v ! QUERY,
                     v !42, v ! ., v ! ~, ...)
@@ -630,17 +741,13 @@ usage: v [FILE | DIR | QUERY]...
   v -h | v --help   show this help
 
 Any combination of { ! ~ . - N } may be combined with or without spacing.
-However, ~ and . are exclusive, . is always its own word (or right after
-!), and -N is line N, so - with a line number is N- (or - N). Every one:
+However, ~ and . are considered exclusive:
 
-  1:  v !        v ~        v .        v N        v -*
-  2:  v !~       v !.       v !N       v !-*      v ~N
-      v ~-       v N .      v - .      v N-*
-  3:  v !~N      v !~-      v !N .     v !- .     v !N-*
-      v ~N-      v N- .
-  4:  v !~N-     v !N- .
-
-  * with nothing after it, deprecated: give the files to add (v - ARGS)
+  v !        v ~        v .        v N        v -*
+  v !~       v !.       v !N       v !-*      v ~N
+  v ~-       v N.       v -.       v N-*
+  v !~N      v !~-      v !N.      v !-.      v !N-*
+  v ~N-      v N-.      v !~N-     v !N-.
 
 After nvim exits, v prints a diff of what you changed. The newest 200 diffs
 are kept in ~/.local/state/v/diffs. So v won't open .env files (.env,
@@ -687,19 +794,18 @@ while [ "$#" -gt 0 ]; do
         exit 1
       fi
       pin=true; pin_only=true; shift; continue ;;
-    # . : the rest are files and queries, numbers too (v . 42 looks for 42).
     # v .. is v . . (look for a dot).
-    .) set_source pick; shift; break ;;
     ..) set_source pick; set -- . "${@:2}"; break ;;
     # Bash's tilde expansion: a lone ~ comes as $HOME, and ~- as $OLDPWD.
     "$HOME") arg='~' ;;
     "${OLDPWD:-}") [ -z "${OLDPWD:-}" ] || arg='~-' ;;
   esac
-  # Only !, ~, - and digits, checked before any of it is taken. v 42 is
+  # Only !, ~, -, . and digits, checked before any of it is taken. v 42 is
   # line 42 (of the last session), even with a file named 42: v . 42 or
-  # v ./42 opens that. v !QUERY is v ! QUERY: the ! pins, and the rest is
-  # looked at again.
-  if ! [[ "$arg" =~ ^(-?[0-9]+|[-!~])+$ ]]; then
+  # v ./42 opens that. After a word with a . in it (v ., v 12!.), the rest
+  # are files and queries, numbers too (v . 42 looks for 42). v !QUERY is
+  # v ! QUERY: the ! pins, and the rest is looked at again.
+  if ! [[ "$arg" =~ ^(-?[0-9]+|[-!~.])+$ ]]; then
     [[ "$arg" == '!'?* ]] || break
     pin=true
     set -- "${arg#!}" "${@:2}"
@@ -716,11 +822,27 @@ while [ "$#" -gt 0 ]; do
       '!') pin=true ;;
       '~') set_source history ;;
       '-') with_last=true ;;
+      '.') set_source pick ;;
     esac
     rest="${rest:1}"
   done
   shift
+  [ "$source" != pick ] || break
 done
+
+# An existing filename takes precedence over a filename with a line suffix.
+if [ "$source" != history ] && [[ ! -e ${1:-} ]]; then
+  location='^([^:]+):([0-9]+)(:.*)?$'
+  if [[ ${1:-} =~ $location && -f ${BASH_REMATCH[1]} ]]; then
+    file="${BASH_REMATCH[1]}"
+    set_line "${BASH_REMATCH[2]}"
+    if [ -n "${BASH_REMATCH[3]}" ]; then
+      set -- "$file"
+    else
+      set -- "$file" "${@:2}"
+    fi
+  fi
+fi
 if [ -n "$resume_line" ]; then
   resume_line="$((10#$resume_line))"
   if [ "$resume_line" -eq 0 ]; then
@@ -729,7 +851,7 @@ if [ -n "$resume_line" ]; then
   fi
 fi
 if [ "$with_last" = true ] && [ -z "$source" ] && [ "$#" -eq 0 ]; then
-  printf 'v: v - alone is deprecated. use v or v - <NEW_FILES> to append a query\n' >&2
+  printf 'v: v - alone is deprecated; use v, or v - <NEW_FILES> to append a query\n' >&2
   exit 1
 fi
 
