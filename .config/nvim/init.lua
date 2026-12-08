@@ -79,6 +79,8 @@ end
 -- directives all start with one). Anything else gets Neovim's own guess.
 vim.filetype.add({
   extension = {
+    -- Terminal UX messages, as dgett's messages.tux (syntax/tux.lua).
+    tux = 'tux',
     asm = function(path, bufnr)
       for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, 50, false)) do
         line = line:lower()
