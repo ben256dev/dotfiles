@@ -9,7 +9,7 @@ alias tt="toggle_touchpad"
 alias cdl="source change_directory_and_list"
 alias cppc="cppcheck --enable=all --suppress=missingIncludeSystem"
 alias cr="claude --resume"
-alias clr="claude --continue --dangerously-skip-permissions"
+alias clr="claude --continue"
 alias bb="ssh benjamin@ssh.shthub.org"
 export ONYX="benjaminblodgett311@onyx.boisestate.edu"
 alias onyx="ssh $ONYX"
@@ -35,3 +35,5 @@ paste() {
         xclip -selection clipboard -out "$@"
     fi
 }
+alias clanker-exec='claude --allowedTools "Bash(go:*)" "Bash(git:*)" -p'
+alias clanker-exec-codex='codex exec --full-auto'
