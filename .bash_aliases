@@ -35,5 +35,3 @@ paste() {
         xclip -selection clipboard -out "$@"
     fi
 }
-alias clanker-exec='claude --allowedTools "Bash(go:*)" "Bash(git:*)" -p'
-alias clanker-exec-codex='codex exec --full-auto'

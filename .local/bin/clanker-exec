@@ -1,0 +1,2 @@
+#!/bin/sh
+exec claude --allowedTools "Bash(go:*)" "Bash(git:*)" -p "$@"
