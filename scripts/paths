@@ -18,6 +18,8 @@
 .local/bin/ex
 .local/bin/vim.tiny
 .local/bin/tmux-session
+.local/bin/clanker-exec
+.local/bin/clanker-exec-codex
 .config/nvim
 .config/ghostty
 .config/rofi
