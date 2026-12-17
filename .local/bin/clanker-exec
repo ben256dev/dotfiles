@@ -1,2 +1,2 @@
 #!/bin/sh
-exec claude --allowedTools "Bash(go:*)" "Bash(git:*)" -p "$@"
+exec claude --permission-mode acceptEdits --allowedTools "Bash(go:*)" "Bash(git:*)" -p "$@"
